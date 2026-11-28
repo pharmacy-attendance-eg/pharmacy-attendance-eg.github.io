@@ -81,10 +81,9 @@ async function punch(kind){
   if(busy)return;const id=$('#pe').value,pin=$('#pp').value;selEmp=id;
   if(!id){flash('اختار اسمك',false);return render();}
   if(!pin){flash('اكتب الرقم السري',false);return render();}
-  let photo=null;
-  if(kind==='in'){photo=await takeSelfie();
-    if(photo==='nocam'){flash('مش قادر أفتح الكاميرا. اسمح للكاميرا في المتصفح وجرب تاني',false);return render();}
-    if(!photo){flash('لازم تتصور سيلفي عشان تسجل الحضور',false);return render();}}
+  let photo=await takeSelfie();
+  if(photo==='nocam'){flash('مش قادر أفتح الكاميرا. اسمح للكاميرا في المتصفح وجرب تاني',false);return render();}
+  if(!photo){flash('لازم تتصور سيلفي عشان تسجل '+(kind==='in'?'الحضور':'الانصراف'),false);return render();}
   busy=true;flash('بسجل...',true);render();
   const r=await rpc('punch',{p_emp:id,p_pin:pin,p_kind:kind,p_dev:devId(),p_photo:photo});
   busy=false;
@@ -146,7 +145,7 @@ function vPunch(){
   <label>الرقم السري</label><input id="pp" type="password" inputmode="numeric" autocomplete="off">
   <button class="b" ${busy?'disabled':''} onclick="punch('in')">✅ تسجيل حضور</button><div style="height:8px"></div>
   <button class="b out" ${busy?'disabled':''} onclick="punch('out')">🚪 تسجيل انصراف</button>
-  <p style="font-size:13px;color:#566">تسجيل الحضور بيطلب صورة سيلفي بالكاميرا.</p>
+  <p style="font-size:13px;color:#566">تسجيل الحضور والانصراف بيطلب صورة سيلفي بالكاميرا.</p>
   <button class="g" onclick="go('me')">👤 صفحتي: ساعاتي، جدولي، طلبات الإجازة</button>${installBtn()}</div>
   <div class="card"><b>الحاضرين دلوقتي</b><div>${present.map(e=>esc(e.name)).join('، ')||'—'}</div></div>`;}
 async function adminLoad(){
@@ -178,14 +177,15 @@ function alerts(){const now=Date.now(),out=[],key=dkey(now);
 function aReqs(){const rs=D.reqs;
   return `<div class="card"><b>طلبات الموظفين</b><table>${rs.map(r=>{const e=E(r.empId);return `<tr><td>${esc(e?e.name:'؟')}<br><span class="pill">${KIND[r.kind]}${r.with?' مع '+esc(r.with):''}</span></td><td>${r.from}${r.to!==r.from?' → '+r.to:''}<br><small>${esc(r.note||'')}</small></td><td><span class="pill ${STAT[r.status][0]}">${STAT[r.status][1]}</span><br>${r.status==='pending'?`<button class="g" onclick="decide('${r.id}','approved')">موافقة</button> <button class="r" onclick="decide('${r.id}','rejected')">رفض</button>`:`<button class="g" onclick="decide('${r.id}','pending')">تراجع</button>`}</td></tr>`}).join('')||'<tr><td>لا توجد طلبات</td></tr>'}</table></div>`;}
 function decide(id,s){act('admin_req_decide',{p_id:id,p_status:s},'تم');}
-async function showPhoto(id){const r=await rpc('admin_selfie',{p_pin:AP,p_id:id});if(!r.ok){alert('الصورة مش موجودة');return;}
+async function showPhoto(id,k){const r=await rpc('admin_selfie',{p_pin:AP,p_id:id,p_kind:k});if(!r.ok){alert('الصورة مش موجودة');return;}
   const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:#000d;z-index:99;display:flex;align-items:center;justify-content:center;padding:12px';ov.onclick=()=>ov.remove();
   ov.innerHTML='<img src="'+r.photo+'" style="max-width:100%;max-height:90%;border-radius:12px">';document.body.appendChild(ov);}
-const phb=r=>r.photo?` <button class="g" onclick="showPhoto('${r.id}')">📷</button>`:'';
+const phb=r=>r.photo?` <button class="g" onclick="showPhoto('${r.id}','in')">📷</button>`:'';
+const pho=r=>r.photoOut?` <button class="g" onclick="showPhoto('${r.id}','out')">📷</button>`:'';
 function aToday(){const now=Date.now(),d0=dayStart(now);const rs=D.recs.filter(r=>r.out==null||r.in>=d0).sort((a,b)=>a.in-b.in);
   const al=alerts();
   return `${al.length?`<div class="card alert"><b>⚠️ تنبيهات</b><ul>${al.map(a=>`<li>${esc(a)}</li>`).join('')}</ul></div>`:''}<div class="card"><b>سجل اليوم والحاضرين حاليًا</b><table><tr><th>الموظف</th><th>حضور</th><th>انصراف</th><th>المدة</th><th>تأخير</th></tr>
-  ${rs.map(r=>{const e=E(r.empId);return `<tr class="${r.out==null?'live':''}"><td>${esc(e?e.name:'؟')}</td><td>${tm(r.in)}${phb(r)}</td><td>${tm(r.out)}</td><td>${fmt(workedMin(r,now))}</td><td class="warn">${lateMin(r,e,g())||''}${r.flags?' ⚠️':''}</td></tr>`}).join('')||'<tr><td colspan=5>لا يوجد</td></tr>'}</table></div>`;}
+  ${rs.map(r=>{const e=E(r.empId);return `<tr class="${r.out==null?'live':''}"><td>${esc(e?e.name:'؟')}</td><td>${tm(r.in)}${phb(r)}</td><td>${tm(r.out)}${pho(r)}</td><td>${fmt(workedMin(r,now))}</td><td class="warn">${lateMin(r,e,g())||''}${r.flags?' ⚠️':''}</td></tr>`}).join('')||'<tr><td colspan=5>لا يوجد</td></tr>'}</table></div>`;}
 function aReport(){const[f,t]=range();const sm=summary(D.recs,D.emps,f,t,Date.now(),g());const pay=D.emps.some(e=>e.rate);
   return `<div class="card"><label>الشهر</label><input type="month" value="${month}" onchange="month=this.value;adminLoad().then(render)">
   <table><tr><th>الموظف</th><th>أيام</th><th>الساعات</th><th>تأخير د</th><th>مبكر د</th><th>إضافي د</th><th>إجازات</th>${pay?'<th>المستحق</th>':''}</tr>
@@ -220,7 +220,7 @@ function extraEmp(id){const e=E(id);const o=prompt('أيام الإجازة ال
 function delEmp(id){if(confirm('حذف الموظف وكل سجلاته نهائيا؟'))act('admin_del_emp',{p_id:id},'تم الحذف');}
 function aRecs(){const opts=D.emps.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');
   return `<div class="card"><b>إضافة سجل يدوي (لو نسي يسجل)</b><select id="me">${opts}</select><label>حضور</label><input id="mi" type="datetime-local"><label>انصراف (اختياري)</label><input id="mo" type="datetime-local"><button class="b" onclick="addManual()">إضافة</button></div>
-  <div class="card"><b>آخر السجلات</b><table>${D.recs.slice(0,40).map(r=>`<tr><td>${esc((E(r.empId)||{name:'؟'}).name)}${r.manual?' ✎':''}</td><td>${dt(r.in)} ${tm(r.in)}→${tm(r.out)}${phb(r)}${r.flags?'<br><small class="warn">'+flt(r.flags)+'</small>':''}</td><td><button class="g" onclick="editRec('${r.id}')">تعديل</button> <button class="r" onclick="delRec('${r.id}')">✕</button></td></tr>`).join('')}</table></div>`;}
+  <div class="card"><b>آخر السجلات</b><table>${D.recs.slice(0,40).map(r=>`<tr><td>${esc((E(r.empId)||{name:'؟'}).name)}${r.manual?' ✎':''}</td><td>${dt(r.in)} ${tm(r.in)}→${tm(r.out)}${phb(r)}${pho(r)}${r.flags?'<br><small class="warn">'+flt(r.flags)+'</small>':''}</td><td><button class="g" onclick="editRec('${r.id}')">تعديل</button> <button class="r" onclick="delRec('${r.id}')">✕</button></td></tr>`).join('')}</table></div>`;}
 function addManual(){const id=$('#me').value,i=new Date($('#mi').value).getTime(),o=$('#mo').value?new Date($('#mo').value).getTime():null;
   if(!id||isNaN(i)||(o!==null&&o<i)){flash('بيانات غير صحيحة',false);return render();}act('admin_rec_add',{p_emp:id,p_in:i,p_out:o,p_note:'يدوي'},'تمت الإضافة');}
 function editRec(id){const r=D.recs.find(x=>x.id===id);const i=prompt('الحضور (YYYY-MM-DDTHH:MM)',loc(r.in));if(!i)return;
