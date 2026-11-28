@@ -55,14 +55,17 @@ const p2=n=>String(n).padStart(2,'0');
 const tm=t=>t==null?'—':p2(new Date(t).getHours())+':'+p2(new Date(t).getMinutes());
 const dt=t=>{const d=new Date(t);return d.getFullYear()+'/'+p2(d.getMonth()+1)+'/'+p2(d.getDate())};
 const loc=t=>{const d=new Date(t);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())};
-let reqOpen=false,myReqs=null,tab='punch',msg=null,staff=[],AP=null,D=null,sub='today',needSetup=false,busy=false,pinInput='',selEmp='';
+let ME=null,MP=null,meMonth=new Date().getFullYear()+'-'+p2(new Date().getMonth()+1),installEv=null,reqOpen=false,myReqs=null,tab='punch',msg=null,staff=[],AP=null,D=null,sub='today',needSetup=false,busy=false,pinInput='',selEmp='';
 let month=new Date().getFullYear()+'-'+p2(new Date().getMonth()+1);
-const TABS=[['punch','تسجيل'],['admin','الإدارة']];
+const TABS=[['punch','تسجيل'],['me','حسابي'],['admin','الإدارة']];
 function nav(){$('#nav').innerHTML=TABS.map(([k,v])=>`<button class="${tab===k?'on':''}" onclick="go('${k}')">${v}</button>`).join('');}
-function go(t){tab=t;msg=null;render();}
+function go(t){tab=t;msg=null;if(t!=='me'){ME=null;MP=null;}render();}
 function flash(t,ok=true){msg={t,ok};}
 function mh(){return msg?`<div class="msg ${msg.ok?'ok':'err'}">${esc(msg.t)}</div>`:'';}
 const ERR={bad_pin:'الرقم السري غلط',locked:'محاولات كتير غلط. استنى 10 دقايق وجرب تاني',already_in:'إنت مسجل حضور بالفعل',not_in:'إنت مش مسجل حضور',no_loc:'مش قادر أحدد موقعك',net:'مفيش اتصال بالإنترنت أو السيرفر مش بيرد. جرب تاني',invalid:'بيانات غير صحيحة',no_emp:'الموظف مش موجود',short:'الرقم السري لازم 4 أرقام على الأقل',already:'الإدارة متفعلة بالفعل',too_many:'عندك طلبات كتير معلقة'};
+const FL={new_device:'جهاز جديد',no_device:'جهاز غير معروف',perfect_acc:'دقة GPS مش طبيعية',same_coords:'نفس إحداثيات سابقة'};
+const flt=f=>f?'⚠️ '+f.split(',').map(x=>FL[x]||x).join('، '):'';
+function devId(){try{let d=localStorage.getItem('dev');if(!d){d=(crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2)+Date.now());localStorage.setItem('dev',d);}return d;}catch(e){return null;}}
 function getPos(){return new Promise((res,rej)=>{if(!navigator.geolocation)return rej({code:0});
   navigator.geolocation.getCurrentPosition(p=>res(p.coords),e=>rej(e),{enableHighAccuracy:true,timeout:20000,maximumAge:0});});}
 async function loadStaff(){const r=await rpc('staff_list');staff=Array.isArray(r)?r:[];}
@@ -72,7 +75,7 @@ async function punch(kind){
   if(!pin){flash('اكتب الرقم السري',false);return render();}
   busy=true;flash('بحدد موقعك...',true);render();
   let c;try{c=await getPos();}catch(e){busy=false;flash(e&&e.code===1?'لازم تسمح للموقع (Location) في المتصفح وتفتح GPS':'مش قادر أجيب الموقع. افتح GPS وجرب تاني',false);return render();}
-  const r=await rpc('punch',{p_emp:id,p_pin:pin,p_kind:kind,p_lat:c.latitude,p_lon:c.longitude,p_acc:c.accuracy});
+  const r=await rpc('punch',{p_emp:id,p_pin:pin,p_kind:kind,p_lat:c.latitude,p_lon:c.longitude,p_acc:c.accuracy,p_dev:devId()});
   busy=false;
   if(r.ok){const t=tm(r.ts);flash(r.kind==='in'?`تم تسجيل حضور ${r.name} الساعة ${t}`:`تم تسجيل انصراف ${r.name} الساعة ${t} — مدة الشغل ${fmt(Math.round((r.ts-r.in)/MIN))}`);selEmp='';await loadStaff();}
   else if(r.code==='far')flash(`إنت بعيد عن الصيدلية (حوالي ${r.dist} متر). لازم تكون جوه الصيدلية`,false);
@@ -80,22 +83,52 @@ async function punch(kind){
   else flash(ERR[r.code]||'حصل خطأ',false);
   render();}
 const KIND={leave:'إجازة',excuse:'غياب بعذر',swap:'تبديل وردية'},STAT={pending:['p','قيد المراجعة'],approved:['a','تمت الموافقة'],rejected:['x','مرفوض']};
-function vReq(){const today=new Date().toISOString().slice(0,10);
-  return `<div class="card"><b>طلب جديد</b><p style="font-size:13px;color:#566">اختار اسمك واكتب رقمك السري فوق، وبعدين املا الطلب.</p>
+
+function installBtn(){if(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)return'';
+  if(installEv)return '<div style="height:8px"></div><button class="g" onclick="doInstall()">📲 ثبّت التطبيق على الشاشة الرئيسية</button>';
+  if(/iphone|ipad/i.test(navigator.userAgent))return '<p style="font-size:12px;color:#566">لتثبيته على الأيفون: زر المشاركة ثم "إضافة إلى الشاشة الرئيسية".</p>';
+  return '';}
+async function doInstall(){if(!installEv)return;installEv.prompt();await installEv.userChoice;installEv=null;render();}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEv=e;if(tab==='punch')render();});
+function meRange(){const[y,m]=meMonth.split('-').map(Number);return[new Date(y,m-1,1).getTime(),new Date(y,m,1).getTime()];}
+async function meLoad(id,pin){const[f,t]=meRange();const r=await rpc('emp_me',{p_emp:id,p_pin:pin,p_from:f,p_to:t});
+  if(r.ok){ME=r;MP={id,pin};msg=null;}else{ME=null;MP=null;flash(ERR[r.code]||'حصل خطأ',false);}render();}
+function meLogin(){const id=$('#me_e').value,pin=$('#me_p').value;selEmp=id;if(!id||!pin){flash('اختار اسمك واكتب الرقم السري',false);return render();}meLoad(id,pin);}
+function meSched(){const e=ME.emp,out=[],today=new Date();today.setHours(12,0,0,0);
+  const off=(e.off||'').split(',').filter(x=>x!=='');
+  for(let i=0;i<14;i++){const d=new Date(today.getTime());d.setDate(d.getDate()+i);const key=dkey(d.getTime());
+    const lv=ME.reqs.find(r=>r.mine&&r.status==='approved'&&r.kind!=='swap'&&r.from<=key&&key<=r.to);
+    const sw=ME.reqs.find(r=>r.status==='approved'&&r.kind==='swap'&&r.from<=key&&key<=r.to);
+    let txt;if(lv)txt='<span class="pill a">'+KIND[lv.kind]+'</span>';else if(off.includes(String(d.getDay())))txt='<span class="pill">إجازة أسبوعية</span>';
+    else txt=e.start+' – '+e.end+(sw?' <span class="pill p">تبديل مع '+esc(sw.with||'')+'</span>':'');
+    out.push(`<tr><td>${d.toLocaleDateString('ar-EG',{weekday:'long'})}</td><td>${dt(d.getTime())}</td><td>${txt}</td></tr>`);}
+  return out.join('');}
+function vMe(){
+  if(!staff.length)return `<div class="card">${mh()}مفيش موظفين لسه.</div>`;
+  if(!ME)return `<div class="card">${mh()}<b>صفحتي</b><label>الموظف</label><select id="me_e"><option value="">— اختار —</option>${staff.map(e=>`<option value="${e.id}" ${e.id===selEmp?'selected':''}>${esc(e.name)}</option>`).join('')}</select>
+  <label>الرقم السري</label><input id="me_p" type="password" inputmode="numeric" autocomplete="off" onkeydown="if(event.key==='Enter')meLogin()"><button class="b" onclick="meLogin()">دخول</button></div>`;
+  const e=ME.emp,now=Date.now(),g0=ME.grace||0;let w=0,l=0;const days=new Set();
+  const rs=ME.recs.map(r=>({in:r.in,out:r.out}));rs.forEach(r=>{w+=workedMin(r,now);l+=lateMin(r,e,g0);days.add(dayStart(r.in));});
+  const pay=e.rate?Math.round(w/60*e.rate*100)/100:null;const today=new Date().toISOString().slice(0,10);
+  const mine=ME.reqs;
+  return `${mh()}<div class="card"><b>أهلاً ${esc(e.name)}</b> <button class="g" style="float:left" onclick="ME=null;MP=null;render()">خروج</button>
+  <label>الشهر</label><input type="month" value="${meMonth}" onchange="meMonth=this.value;meLoad(MP.id,MP.pin)">
+  <table><tr><td>أيام الحضور</td><td><b>${days.size}</b></td></tr><tr><td>إجمالي الساعات</td><td><b>${fmt(w)}</b></td></tr><tr><td>دقائق التأخير</td><td>${l}</td></tr>
+  <tr><td>المرتب المتوقع (تقديري)</td><td><b>${pay===null?'لم يُحدد سعر الساعة':pay}</b></td></tr></table>
+  <p style="font-size:12px;color:#566">المرتب محسوب على الساعات المسجلة × سعر الساعة، والمبلغ النهائي بيحدده المدير.</p></div>
+  <div class="card"><b>جدول شيفتاتي (14 يوم)</b><table>${meSched()}</table></div>
+  <div class="card"><b>سجل الشهر</b><table><tr><th>التاريخ</th><th>حضور</th><th>انصراف</th><th>المدة</th></tr>${rs.map(r=>`<tr><td>${dt(r.in)}</td><td>${tm(r.in)}</td><td>${tm(r.out)}</td><td>${fmt(workedMin(r,now))}</td></tr>`).join('')||'<tr><td colspan=4>لا توجد سجلات</td></tr>'}</table></div>
+  <div class="card"><b>طلب جديد</b>
   <label>النوع</label><select id="rk" onchange="document.getElementById('rw').style.display=this.value==='swap'?'block':'none'"><option value="leave">إجازة</option><option value="excuse">غياب بعذر</option><option value="swap">تبديل وردية</option></select>
   <label>من تاريخ</label><input id="rf" type="date" value="${today}"><label>إلى تاريخ</label><input id="rt" type="date" value="${today}">
-  <div id="rw" style="display:none"><label>التبديل مع</label><select id="rwm"><option value="">— اختار —</option>${staff.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select></div>
-  <label>ملاحظة</label><input id="rn" maxlength="300">
-  <button class="b" onclick="sendReq()">إرسال الطلب</button><div style="height:8px"></div><button class="g" onclick="loadMine()">طلباتي السابقة</button>
-  ${myReqs?`<table style="margin-top:10px">${myReqs.map(r=>`<tr><td>${KIND[r.kind]}${r.with?' مع '+esc(r.with):''}</td><td>${r.from}${r.to!==r.from?' → '+r.to:''}</td><td><span class="pill ${STAT[r.status][0]}">${STAT[r.status][1]}</span></td></tr>`).join('')||'<tr><td>لا توجد طلبات</td></tr>'}</table>`:''}</div>`;}
-async function sendReq(){const id=$('#pe').value,pin=$('#pp').value;selEmp=id;
-  if(!id||!pin){flash('اختار اسمك واكتب رقمك السري فوق',false);return render();}
-  const k=$('#rk').value,f=$('#rf').value,t=$('#rt').value,w=$('#rwm').value;
+  <div id="rw" style="display:none"><label>التبديل مع</label><select id="rwm"><option value="">— اختار —</option>${staff.filter(s=>s.id!==e.id).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+  <label>ملاحظة</label><input id="rn" maxlength="300"><button class="b" onclick="sendReq()">إرسال الطلب</button></div>
+  <div class="card"><b>طلباتي وحالتها</b><table>${mine.map(r=>`<tr><td>${KIND[r.kind]}${r.with?(r.mine?' مع ':' (بطلب من) ')+esc(r.with):''}</td><td>${r.from}${r.to!==r.from?' → '+r.to:''}</td><td><span class="pill ${STAT[r.status][0]}">${STAT[r.status][1]}</span>${r.mine&&r.status==='pending'?` <button class="g" onclick="cancelReq('${r.id}')">إلغاء</button>`:''}</td></tr>`).join('')||'<tr><td>لا توجد طلبات</td></tr>'}</table></div>`;}
+async function sendReq(){const k=$('#rk').value,f=$('#rf').value,t=$('#rt').value,w=$('#rwm').value;
   if(!f||!t||t<f||(k==='swap'&&!w)){flash('راجع التواريخ والبيانات',false);return render();}
-  const r=await rpc('req_submit',{p_emp:id,p_pin:pin,p_kind:k,p_from:f,p_to:t,p_with:k==='swap'?w:null,p_note:$('#rn').value});
-  if(r.ok){flash('تم إرسال الطلب للمدير');reqOpen=false;}else flash(ERR[r.code]||'حصل خطأ',false);render();}
-async function loadMine(){const id=$('#pe').value,pin=$('#pp').value;selEmp=id;if(!id||!pin){flash('اختار اسمك واكتب رقمك السري فوق',false);return render();}
-  const r=await rpc('req_mine',{p_emp:id,p_pin:pin});if(r.ok){myReqs=r.reqs;msg=null;}else flash(ERR[r.code]||'حصل خطأ',false);render();}
+  const r=await rpc('req_submit',{p_emp:MP.id,p_pin:MP.pin,p_kind:k,p_from:f,p_to:t,p_with:k==='swap'?w:null,p_note:$('#rn').value});
+  if(r.ok){await meLoad(MP.id,MP.pin);flash('تم إرسال الطلب للمدير');}else{flash(ERR[r.code]||'حصل خطأ',false);}render();}
+async function cancelReq(id){if(!confirm('إلغاء الطلب؟'))return;const r=await rpc('emp_req_cancel',{p_emp:MP.id,p_pin:MP.pin,p_id:id});if(r.ok){await meLoad(MP.id,MP.pin);flash('تم إلغاء الطلب');}else flash(ERR[r.code]||'حصل خطأ',false);render();}
 function vPunch(){
   if(!staff.length)return `<div class="card">${mh()}مفيش موظفين لسه. المدير يضيفهم من تبويب "الإدارة".</div>`;
   const present=staff.filter(e=>e.present);
@@ -105,7 +138,7 @@ function vPunch(){
   <button class="b" ${busy?'disabled':''} onclick="punch('in')">✅ تسجيل حضور</button><div style="height:8px"></div>
   <button class="b out" ${busy?'disabled':''} onclick="punch('out')">🚪 تسجيل انصراف</button>
   <p style="font-size:13px;color:#566">التسجيل بيشتغل بس وإنت جوه الصيدلية، ولازم تسمح للموقع.</p>
-  <button class="g" onclick="reqOpen=!reqOpen;myReqs=null;render()">📝 طلب إجازة / عذر غياب / تبديل وردية</button></div>${reqOpen?vReq():''}
+  <button class="g" onclick="go('me')">👤 صفحتي: ساعاتي، جدولي، طلبات الإجازة</button>${installBtn()}</div>
   <div class="card"><b>الحاضرين دلوقتي</b><div>${present.map(e=>esc(e.name)).join('، ')||'—'}</div></div>`;}
 async function adminLoad(){
   const now=Date.now(),[y,m]=month.split('-').map(Number);const f=Math.min(new Date(y,m-1,1).getTime(),dayStart(now)),t=Math.max(new Date(y,m,1).getTime(),now+86400000);
@@ -125,12 +158,13 @@ const dkey=ms=>{const d=new Date(ms);return d.getFullYear()+'-'+p2(d.getMonth()+
 function onLeave(empId,key){return D.reqs.some(r=>r.empId===empId&&r.status==='approved'&&r.kind!=='swap'&&r.from<=key&&key<=r.to);}
 function leaveDays(empId,f,t){let n=0;D.reqs.filter(r=>r.empId===empId&&r.status==='approved'&&r.kind!=='swap').forEach(r=>{let d=new Date(r.from+'T12:00:00');const e=new Date(r.to+'T12:00:00');while(d<=e){const x=d.getTime();if(x>=f&&x<t)n++;d.setDate(d.getDate()+1);}});return n;}
 function alerts(){const now=Date.now(),out=[],key=dkey(now);
-  D.emps.forEach(e=>{if(!e.start)return;const s=hm(e.start),en=hm(e.end),dur=((en-s)+1440)%1440||1440;
+  D.flagged=0;D.recs.filter(r=>r.flags&&r.in>=dayStart(now)-0).forEach(r=>{const e=E(r.empId);out.push(`⚠️ تسجيل مشبوه: ${e?e.name:'؟'} (${flt(r.flags).replace('⚠️ ','')})`);});
+  D.emps.forEach(e=>{if(!e.start)return;const offToday=(e.off||'').split(',').includes(String(new Date(now).getDay()));const s=hm(e.start),en=hm(e.end),dur=((en-s)+1440)%1440||1440;
     const st=dayStart(now)+s*MIN,end=st+dur*MIN;
     const open=D.recs.find(r=>r.empId===e.id&&r.out==null);
     if(open&&now>end+30*MIN&&open.in<end+30*MIN)out.push(`${e.name}: لسه ماسجلش انصراف (الوردية خلصت ${tm(end)})`);
     const had=D.recs.some(r=>r.empId===e.id&&r.in>=st-4*60*MIN&&r.in<end);
-    if(!had&&now>st+(g()+15)*MIN&&!onLeave(e.id,key))out.push(`${e.name}: ${now>end?'غايب اليوم':'ماسجلش حضور'} (الوردية ${tm(st)}–${tm(end)})`);});
+    if(!had&&!offToday&&now>st+(g()+15)*MIN&&!onLeave(e.id,key))out.push(`${e.name}: ${now>end?'غايب اليوم':'ماسجلش حضور'} (الوردية ${tm(st)}–${tm(end)})`);});
   return out;}
 function aReqs(){const rs=D.reqs;
   return `<div class="card"><b>طلبات الموظفين</b><table>${rs.map(r=>{const e=E(r.empId);return `<tr><td>${esc(e?e.name:'؟')}<br><span class="pill">${KIND[r.kind]}${r.with?' مع '+esc(r.with):''}</span></td><td>${r.from}${r.to!==r.from?' → '+r.to:''}<br><small>${esc(r.note||'')}</small></td><td><span class="pill ${STAT[r.status][0]}">${STAT[r.status][1]}</span><br>${r.status==='pending'?`<button class="g" onclick="decide('${r.id}','approved')">موافقة</button> <button class="r" onclick="decide('${r.id}','rejected')">رفض</button>`:`<button class="g" onclick="decide('${r.id}','pending')">تراجع</button>`}</td></tr>`}).join('')||'<tr><td>لا توجد طلبات</td></tr>'}</table></div>`;}
@@ -138,7 +172,7 @@ function decide(id,s){act('admin_req_decide',{p_id:id,p_status:s},'تم');}
 function aToday(){const now=Date.now(),d0=dayStart(now);const rs=D.recs.filter(r=>r.out==null||r.in>=d0).sort((a,b)=>a.in-b.in);
   const al=alerts();
   return `${al.length?`<div class="card alert"><b>⚠️ تنبيهات</b><ul>${al.map(a=>`<li>${esc(a)}</li>`).join('')}</ul></div>`:''}<div class="card"><b>سجل اليوم والحاضرين حاليًا</b><table><tr><th>الموظف</th><th>حضور</th><th>انصراف</th><th>المدة</th><th>تأخير</th></tr>
-  ${rs.map(r=>{const e=E(r.empId);return `<tr class="${r.out==null?'live':''}"><td>${esc(e?e.name:'؟')}</td><td>${tm(r.in)}</td><td>${tm(r.out)}</td><td>${fmt(workedMin(r,now))}</td><td class="warn">${lateMin(r,e,g())||''}</td></tr>`}).join('')||'<tr><td colspan=5>لا يوجد</td></tr>'}</table></div>`;}
+  ${rs.map(r=>{const e=E(r.empId);return `<tr class="${r.out==null?'live':''}"><td>${esc(e?e.name:'؟')}</td><td>${tm(r.in)}</td><td>${tm(r.out)}</td><td>${fmt(workedMin(r,now))}</td><td class="warn">${lateMin(r,e,g())||''}${r.flags?' ⚠️':''}</td></tr>`}).join('')||'<tr><td colspan=5>لا يوجد</td></tr>'}</table></div>`;}
 function aReport(){const[f,t]=range();const sm=summary(D.recs,D.emps,f,t,Date.now(),g());const pay=D.emps.some(e=>e.rate);
   return `<div class="card"><label>الشهر</label><input type="month" value="${month}" onchange="month=this.value;adminLoad().then(render)">
   <table><tr><th>الموظف</th><th>أيام</th><th>الساعات</th><th>تأخير د</th><th>مبكر د</th><th>إضافي د</th><th>إجازات</th>${pay?'<th>المستحق</th>':''}</tr>
@@ -153,31 +187,35 @@ function printRep(){const[f,t]=range();const now=Date.now();const sm=summary(D.r
   <h3>التفاصيل</h3><table><tr><th>الموظف</th><th>التاريخ</th><th>حضور</th><th>انصراف</th><th>المدة</th></tr>${det.map(r=>`<tr><td>${esc((E(r.empId)||{name:'؟'}).name)}</td><td>${dt(r.in)}</td><td>${tm(r.in)}</td><td>${tm(r.out)}</td><td>${fmt(workedMin(r,now))}</td></tr>`).join('')}</table>`;
   window.print();}
 function csv(){const[f,t]=range();const now=Date.now();
-  const rows=[['الموظف','التاريخ','الحضور','الانصراف','الساعات','تأخير(د)','انصراف مبكر(د)','إضافي(د)','يدوي']];
-  D.recs.filter(r=>r.in>=f&&r.in<t).sort((a,b)=>a.in-b.in).forEach(r=>{const e=E(r.empId);rows.push([e?e.name:'?',dt(r.in),tm(r.in),tm(r.out),fmt(workedMin(r,now)),lateMin(r,e,g()),earlyMin(r,e),overtimeMin(r,e),r.manual?'نعم':'']);});
+  const rows=[['الموظف','التاريخ','الحضور','الانصراف','الساعات','تأخير(د)','انصراف مبكر(د)','إضافي(د)','يدوي','تنبيه']];
+  D.recs.filter(r=>r.in>=f&&r.in<t).sort((a,b)=>a.in-b.in).forEach(r=>{const e=E(r.empId);rows.push([e?e.name:'?',dt(r.in),tm(r.in),tm(r.out),fmt(workedMin(r,now)),lateMin(r,e,g()),earlyMin(r,e),overtimeMin(r,e),r.manual?'نعم':'',flt(r.flags)]);});
   const s='\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download='attendance-'+month+'.csv';a.click();}
-function aEmps(){return `<div class="card"><b>إضافة موظف</b><input id="en" placeholder="الاسم"><input id="epin" placeholder="رقم سري للموظف (3 إلى 8 أرقام)" inputmode="numeric">
+function aEmps(){return `<div class="card"><b>إضافة موظف</b><input id="en" placeholder="الاسم"><input id="epin" placeholder="رقم سري للموظف (4 إلى 8 أرقام)" inputmode="numeric">
   <label>بداية الشيفت</label><input id="es" type="time" value="09:00"><label>نهاية الشيفت (ممكن بعد منتصف الليل)</label><input id="ee" type="time" value="17:00">
   <input id="er" type="number" placeholder="سعر الساعة (اختياري)"><button class="b" onclick="addEmp()">إضافة</button></div>
-  <div class="card"><b>الموظفين</b><table>${D.emps.map(e=>`<tr><td>${esc(e.name)}</td><td>${e.start}–${e.end}</td><td>${e.rate||''}</td><td><button class="g" onclick="editEmp('${e.id}')">تعديل</button> <button class="r" onclick="delEmp('${e.id}')">حذف</button></td></tr>`).join('')}</table></div>`;}
+  <div class="card"><b>الموظفين</b><table>${D.emps.map(e=>`<tr><td>${esc(e.name)}</td><td>${e.start}–${e.end}<br><small>${e.off?'إجازة: '+e.off.split(',').map(x=>OFFN[x]).join('، '):''} ${e.dev?'📱':'(جهاز لسه)'}</small></td><td>${e.rate||''}</td><td><button class="g" onclick="extraEmp('${e.id}')">أيام/جهاز</button> <button class="g" onclick="editEmp('${e.id}')">تعديل</button> <button class="r" onclick="delEmp('${e.id}')">حذف</button></td></tr>`).join('')}</table></div>`;}
 function addEmp(){const n=$('#en').value.trim(),pin=$('#epin').value.trim();
-  if(!n||!/^\d{3,8}$/.test(pin)){flash('اكتب الاسم ورقم سري من 3 لـ 8 أرقام',false);return render();}
+  if(!n||!/^\d{4,8}$/.test(pin)){flash('اكتب الاسم ورقم سري من 4 لـ 8 أرقام',false);return render();}
   act('admin_add_emp',{p_name:n,p_emp_pin:pin,p_start:$('#es').value,p_end:$('#ee').value,p_rate:+$('#er').value||0},'تمت الإضافة');}
 function editEmp(id){const e=E(id);const n=prompt('الاسم',e.name);if(n===null)return;const s=prompt('بداية الشيفت HH:MM',e.start);if(s===null)return;const en=prompt('نهاية الشيفت HH:MM',e.end);if(en===null)return;
   const r=prompt('سعر الساعة',e.rate||0);if(r===null)return;const p=prompt('رقم سري جديد (اتركه فاضي لو مش هتغيره)','');if(p===null)return;
   act('admin_edit_emp',{p_id:id,p_name:n,p_emp_pin:p,p_start:s,p_end:en,p_rate:+r||0},'تم التعديل');}
+const OFFN=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+function extraEmp(id){const e=E(id);const o=prompt('أيام الإجازة الأسبوعية: أرقام مفصولة بفاصلة (0=الأحد 1=الاثنين 2=الثلاثاء 3=الأربعاء 4=الخميس 5=الجمعة 6=السبت). اتركه فاضي لو مفيش',e.off||'');if(o===null)return;
+  const rd=e.dev&&confirm('تصفير جهاز الموظف؟ (اضغط OK لو غيّر موبايله، Cancel لو لأ)');act('admin_emp_extra',{p_id:id,p_off:o.replace(/\s/g,''),p_reset_dev:!!rd},'تم الحفظ');}
 function delEmp(id){if(confirm('حذف الموظف وكل سجلاته نهائيا؟'))act('admin_del_emp',{p_id:id},'تم الحذف');}
 function aRecs(){const opts=D.emps.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');
   return `<div class="card"><b>إضافة سجل يدوي (لو نسي يسجل)</b><select id="me">${opts}</select><label>حضور</label><input id="mi" type="datetime-local"><label>انصراف (اختياري)</label><input id="mo" type="datetime-local"><button class="b" onclick="addManual()">إضافة</button></div>
-  <div class="card"><b>آخر السجلات</b><table>${D.recs.slice(0,40).map(r=>`<tr><td>${esc((E(r.empId)||{name:'؟'}).name)}${r.manual?' ✎':''}</td><td>${dt(r.in)} ${tm(r.in)}→${tm(r.out)}</td><td><button class="g" onclick="editRec('${r.id}')">تعديل</button> <button class="r" onclick="delRec('${r.id}')">✕</button></td></tr>`).join('')}</table></div>`;}
+  <div class="card"><b>آخر السجلات</b><table>${D.recs.slice(0,40).map(r=>`<tr><td>${esc((E(r.empId)||{name:'؟'}).name)}${r.manual?' ✎':''}</td><td>${dt(r.in)} ${tm(r.in)}→${tm(r.out)}${r.flags?'<br><small class="warn">'+flt(r.flags)+'</small>':''}</td><td><button class="g" onclick="editRec('${r.id}')">تعديل</button> <button class="r" onclick="delRec('${r.id}')">✕</button></td></tr>`).join('')}</table></div>`;}
 function addManual(){const id=$('#me').value,i=new Date($('#mi').value).getTime(),o=$('#mo').value?new Date($('#mo').value).getTime():null;
   if(!id||isNaN(i)||(o!==null&&o<i)){flash('بيانات غير صحيحة',false);return render();}act('admin_rec_add',{p_emp:id,p_in:i,p_out:o,p_note:'يدوي'},'تمت الإضافة');}
 function editRec(id){const r=D.recs.find(x=>x.id===id);const i=prompt('الحضور (YYYY-MM-DDTHH:MM)',loc(r.in));if(!i)return;
   const o=prompt('الانصراف (اتركه فاضي لو لسه حاضر)',r.out?loc(r.out):'');const a=new Date(i).getTime(),b=o?new Date(o).getTime():null;
   if(isNaN(a)||(b!==null&&(isNaN(b)||b<a)))return alert('قيمة غير صحيحة');act('admin_rec_edit',{p_id:id,p_in:a,p_out:b},'تم التعديل');}
 function delRec(id){if(confirm('حذف السجل؟'))act('admin_rec_del',{p_id:id},'تم الحذف');}
-const AL={emp_add:'إضافة موظف',emp_edit:'تعديل موظف',emp_delete:'حذف موظف',rec_add:'إضافة سجل يدوي',rec_edit:'تعديل سجل',rec_delete:'حذف سجل',settings:'تغيير الإعدادات',admin_pin_changed:'تغيير رقم الإدارة',admin_setup:'تفعيل الإدارة'};
+const AL={emp_add:'إضافة موظف',emp_edit:'تعديل موظف',emp_delete:'حذف موظف',rec_add:'إضافة سجل يدوي',rec_edit:'تعديل سجل',rec_delete:'حذف سجل',settings:'تغيير الإعدادات',admin_pin_changed:'تغيير رقم الإدارة',admin_setup:'تفعيل الإدارة',emp_extra:'تعديل أيام/جهاز موظف',backup_download:'تحميل نسخة احتياطية',req_approved:'موافقة على طلب',req_rejected:'رفض طلب',req_pending:'إرجاع طلب للمراجعة'};
+const adet=a=>{const d=a.detail||{};return esc(d.name||d.emp||'')};
 function aSet(){const s=D.settings;
   return `<div class="card"><b>موقع الصيدلية</b><p style="font-size:13px">الحالي: ${(+s.lat).toFixed(6)}, ${(+s.lon).toFixed(6)}</p>
   <button class="g" onclick="useHere()">📍 اعتمد موقعي الحالي كموقع الصيدلية (اضغطها وإنت جوه الصيدلية)</button>
@@ -186,8 +224,12 @@ function aSet(){const s=D.settings;
   <label>دقائق السماح للتأخير</label><input id="sg" type="number" value="${s.grace_min}">
   <button class="b" onclick="saveSet()">حفظ</button></div>
   <div class="card"><b>تغيير رقم سري الإدارة</b><input id="np" type="password" inputmode="numeric" placeholder="الرقم الجديد"><button class="b" onclick="newPin()">تغيير</button></div>
-  <div class="card"><b>سجل التعديلات</b><table>${D.audit.map(a=>`<tr><td>${dt(a.ts)} ${tm(a.ts)}</td><td>${AL[a.action]||esc(a.action)}</td></tr>`).join('')}</table></div>
+  <div class="card"><b>النسخ الاحتياطي</b><p style="font-size:13px">نسخة تلقائية يومية جوه قاعدة البيانات (آخر ${D.backup?dt(D.backup)+' '+tm(D.backup):'—'})، بتتحفظ 30 يوم.</p>
+  <button class="b" onclick="dlBackup()">⬇️ تحميل نسخة احتياطية (JSON)</button></div>
+  <div class="card"><b>سجل التعديلات</b><table>${D.audit.map(a=>`<tr><td>${dt(a.ts)} ${tm(a.ts)}</td><td>${AL[a.action]||esc(a.action)} ${adet(a)}</td></tr>`).join('')}</table></div>
   <button class="g" onclick="AP=null;D=null;render()">تسجيل خروج من الإدارة</button>`;}
+async function dlBackup(){const r=await rpc('admin_backup',{p_pin:AP});if(!r.ok){flash(ERR[r.code]||'حصل خطأ',false);return render();}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(r)],{type:'application/json'}));a.download='attendance-backup-'+dkey(Date.now())+'.json';a.click();flash('تم تحميل النسخة');render();}
 async function useHere(){try{const c=await getPos();if(!confirm(`اعتماد الموقع الحالي (دقة ${Math.round(c.accuracy)} متر)؟`))return;act('admin_settings',{p_lat:c.latitude,p_lon:c.longitude,p_radius:null,p_acc:null,p_grace:null},'تم تحديث موقع الصيدلية');}catch(e){alert('مش قادر أجيب الموقع');}}
 function saveSet(){act('admin_settings',{p_lat:null,p_lon:null,p_radius:+$('#sr').value||null,p_acc:+$('#sa').value||null,p_grace:+$('#sg').value},'تم الحفظ');}
 async function newPin(){const n=$('#np').value;const r=await rpc('admin_set_pin',{p_pin:AP,p_new:n});if(r.ok){AP=n;flash('تم تغيير الرقم');}else flash(ERR[r.code]||'حصل خطأ',false);render();}
@@ -195,7 +237,7 @@ function vAdmin(){
   if(needSetup)return `<div class="card">${mh()}<b>أول مرة: اختار رقم سري للإدارة (4 أرقام على الأقل)</b><input id="ap" type="password" inputmode="numeric"><button class="b" onclick="setupAdmin()">تفعيل</button></div>`;
   if(!AP||!D)return `<div class="card">${mh()}<label>رقم سري الإدارة</label><input id="ap" type="password" inputmode="numeric" onkeydown="if(event.key==='Enter')loginAdmin()"><button class="b" onclick="loginAdmin()">دخول</button></div>`;
   return mh()+subnav()+({today:aToday,reqs:aReqs,report:aReport,emps:aEmps,recs:aRecs,set:aSet}[sub])();}
-function render(){nav();const a=$('#app');const keep=document.activeElement&&document.activeElement.id;a.innerHTML=(tab==='punch'?vPunch:vAdmin)();tick();}
+function render(){nav();const a=$('#app');const keep=document.activeElement&&document.activeElement.id;a.innerHTML=(tab==='punch'?vPunch:tab==='me'?vMe:vAdmin)();tick();}
 function tick(){const c=$('#clk');if(c)c.textContent=new Date().toLocaleTimeString('ar-EG');}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 setInterval(tick,1000);
